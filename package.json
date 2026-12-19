@@ -1,0 +1,93 @@
+{
+  "name": "cnab240-highlight",
+  "displayName": "CNAB 240 Highlight",
+  "description": "Realce visual de campos CNAB 240 por posição, com cores pastel e hover, para layouts FEBRABAN e Sicredi.",
+  "version": "0.1.0",
+  "publisher": "jxrxsx",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jxrxsx/vscode-cnab240-highlight.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jxrxsx/vscode-cnab240-highlight/issues"
+  },
+  "homepage": "https://github.com/jxrxsx/vscode-cnab240-highlight#readme",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "cnab",
+    "cnab240",
+    "febraban",
+    "sicredi",
+    "remessa",
+    "retorno",
+    "boleto",
+    "pix"
+  ],
+  "activationEvents": [
+    "onLanguage:cnab240",
+    "onLanguage:plaintext",
+    "onCommand:cnab240.toggle"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "cnab240",
+        "aliases": [
+          "CNAB 240",
+          "cnab240"
+        ],
+        "extensions": [
+          ".cnab",
+          ".cnab240",
+          ".rem",
+          ".ret",
+          ".240"
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "cnab240.toggle",
+        "title": "CNAB 240: Ativar/Desativar realce"
+      }
+    ],
+    "configuration": {
+      "title": "CNAB 240",
+      "properties": {
+        "cnab240.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ativa o realce dos campos CNAB 240."
+        },
+        "cnab240.autoDetect": {
+          "type": "boolean",
+          "default": true,
+          "description": "Também realça arquivos de texto sem extensão CNAB (por exemplo, .txt) quando as linhas têm 240 posições e o conteúdo parece um CNAB 240."
+        },
+        "cnab240.intensity": {
+          "type": "number",
+          "default": 0.45,
+          "minimum": 0.05,
+          "maximum": 0.95,
+          "description": "Opacidade das cores pastel (0,05 a 0,95)."
+        },
+        "cnab240.dimFillers": {
+          "type": "boolean",
+          "default": true,
+          "description": "Pinta campos Filler/Reservado em cinza claro em vez da cor pastel."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
