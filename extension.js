@@ -2,6 +2,7 @@
 
 const vscode = require('vscode');
 const { analyzeDocument, fieldAt, isCnab240Text } = require('./src/layouts');
+const { validateField, DEFAULT_BLACKLIST, DEFAULT_MAX_FUTURE_DAYS } = require('./src/validate');
 
 const CONFIG_SECTION = 'cnab240';
 const LANGUAGE_ID = 'cnab240';
@@ -24,8 +25,12 @@ const PALETTE_RGB = [
 ];
 
 const CACHE = new Map(); // uri -> { version, model }
+const STYLE_VALUES = ['fill', 'outline', 'both'];
+const ERROR_RGB = '220, 38, 38';
+
 let paletteTypes = [];
 let fillerType = null;
+let errorType = null;
 let statusItem = null;
 const timers = { refresh: null, status: null };
 
@@ -63,26 +68,62 @@ function formatNumeric(value, decimals) {
   return decimals > 0 ? grouped + ',' + decPart : grouped;
 }
 
-function buildDecorationTypes() {
+function normalizeStyle(value) {
+  return STYLE_VALUES.includes(value) ? value : 'fill';
+}
+
+/** Opções de decoração para uma cor, conforme o estilo (fill, outline ou both). */
+function fieldDecoration(style, rgb, fillAlpha, borderAlpha) {
+  const border = `1px solid rgba(${rgb}, ${borderAlpha})`;
+  if (style === 'outline') return { border, borderRadius: '3px' };
+  if (style === 'both') return { backgroundColor: `rgba(${rgb}, ${fillAlpha})`, border, borderRadius: '3px' };
+  return { backgroundColor: `rgba(${rgb}, ${fillAlpha})`, borderRadius: '2px' };
+}
+
+function disposeDecorationTypes() {
   for (const t of paletteTypes) t.dispose();
   if (fillerType) fillerType.dispose();
+  if (errorType) errorType.dispose();
+  paletteTypes = [];
+  fillerType = null;
+  errorType = null;
+}
+
+function buildDecorationTypes() {
+  disposeDecorationTypes();
 
   const cfg = getConfig();
+  const style = normalizeStyle(cfg.get('style', 'fill'));
   const intensity = Math.min(0.95, Math.max(0.05, Number(cfg.get('intensity', 0.45)) || 0.45));
   const light = isLightTheme();
   const alpha = light ? intensity : Math.min(0.9, intensity * 0.8);
   const fillerAlpha = light ? Math.min(0.45, intensity * 0.42) : Math.min(0.55, intensity * 0.5);
+  const borderAlpha = light ? 0.85 : 0.95;
+  const fillerBorderAlpha = light ? 0.6 : 0.8;
 
   paletteTypes = PALETTE_RGB.map((rgb) =>
-    vscode.window.createTextEditorDecorationType({
-      backgroundColor: `rgba(${rgb}, ${alpha})`,
-      borderRadius: '2px',
-    })
+    vscode.window.createTextEditorDecorationType(fieldDecoration(style, rgb, alpha, borderAlpha))
   );
-  fillerType = vscode.window.createTextEditorDecorationType({
-    backgroundColor: `rgba(148, 163, 184, ${fillerAlpha})`,
+  fillerType = vscode.window.createTextEditorDecorationType(
+    fieldDecoration(style, '148, 163, 184', fillerAlpha, fillerBorderAlpha)
+  );
+  // Erro de preenchimento: sempre vermelho, em qualquer estilo.
+  errorType = vscode.window.createTextEditorDecorationType({
+    backgroundColor: `rgba(${ERROR_RGB}, ${light ? 0.3 : 0.42})`,
+    border: `1px solid rgba(${ERROR_RGB}, 0.95)`,
     borderRadius: '2px',
   });
+}
+
+function getValidationOptions(cfg) {
+  return {
+    checkFieldTypes: cfg.get('checkFieldTypes', true),
+    checkBlacklist: cfg.get('checkBlacklist', true),
+    blacklist: cfg.get('blacklist', DEFAULT_BLACKLIST),
+    checkDates: cfg.get('checkDates', true),
+    checkFutureDates: cfg.get('checkFutureDates', true),
+    maxFutureDays: cfg.get('maxFutureDays', DEFAULT_MAX_FUTURE_DAYS),
+  };
 }
 
 function isTargetDocument(doc) {
@@ -119,7 +160,7 @@ function getModel(doc) {
   return model;
 }
 
-function hoverFor(rec, f) {
+function hoverFor(rec, f, issues) {
   const md = new vscode.MarkdownString();
   const label = f.label || '(campo sem nome no manual)';
   const posCount = f.to - f.from + 1;
@@ -142,6 +183,11 @@ function hoverFor(rec, f) {
   const numeric = f.decimals != null ? formatNumeric(value, f.decimals) : null;
   if (numeric && value.trim()) md.appendMarkdown(` · interpretado: **${numeric}**`);
 
+  if (issues && issues.length) {
+    md.appendMarkdown('\n\n**Erro de preenchimento:**');
+    for (const issue of issues) md.appendMarkdown(`\n- ${escapeMarkdown(issue)}`);
+  }
+
   const manualParts = [rec.layoutName || 'CNAB 240'];
   if (rec.section) manualParts.push(`seção ${rec.section}`);
   if (rec.sectionName) manualParts.push(rec.sectionName);
@@ -156,6 +202,7 @@ function clearDecorations(editor) {
   if (!editor) return;
   for (const t of paletteTypes) editor.setDecorations(t, []);
   if (fillerType) editor.setDecorations(fillerType, []);
+  if (errorType) editor.setDecorations(errorType, []);
 }
 
 function refresh(editor) {
@@ -173,8 +220,13 @@ function refresh(editor) {
   const doc = active.document;
   const model = getModel(doc);
   const dimFillers = cfg.get('dimFillers', true);
+  const validationOn = cfg.get('validation', true);
+  const valOpts = validationOn ? getValidationOptions(cfg) : null;
+  const now = new Date();
+  if (valOpts) valOpts.now = now;
   const buckets = paletteTypes.map(() => []);
   const fillers = [];
+  const errors = [];
 
   for (const vr of active.visibleRanges) {
     const start = Math.max(0, vr.start.line - 1);
@@ -189,11 +241,14 @@ function refresh(editor) {
         const from = f.from - 1;
         const to = Math.min(f.to, len);
         if (to <= from) return;
+        const issues = valOpts ? validateField(f, valOpts) : [];
         const option = {
           range: new vscode.Range(ln, from, ln, to),
-          hoverMessage: hoverFor(rec, f),
+          hoverMessage: hoverFor(rec, f, issues),
         };
-        if (f.filler && dimFillers) {
+        if (issues.length) {
+          errors.push(option);
+        } else if (f.filler && dimFillers) {
           fillers.push(option);
         } else {
           buckets[idx % buckets.length].push(option);
@@ -204,6 +259,7 @@ function refresh(editor) {
 
   paletteTypes.forEach((t, i) => active.setDecorations(t, buckets[i]));
   if (fillerType) active.setDecorations(fillerType, fillers);
+  if (errorType) active.setDecorations(errorType, errors);
   updateStatus(active);
 }
 
@@ -231,10 +287,13 @@ function updateStatus(editor) {
     statusItem.hide();
     return;
   }
+  const validationOn = cfg.get('validation', true);
+  const valOpts = validationOn ? getValidationOptions(cfg) : null;
+  const issues = valOpts ? validateField(f, valOpts) : [];
   const label = f.label || 'Campo';
   const posText = f.from === f.to ? `pos ${f.from}` : `${f.from}–${f.to}`;
-  statusItem.text = `$(symbol-field) ${truncate(label, 48)} · ${posText}`;
-  statusItem.tooltip = hoverFor(rec, f);
+  statusItem.text = `${issues.length ? '$(error)' : '$(symbol-field)'} ${truncate(label, 48)} · ${posText}`;
+  statusItem.tooltip = hoverFor(rec, f, issues);
   statusItem.show();
 }
 
@@ -301,10 +360,7 @@ function activate(context) {
       dispose() {
         if (timers.refresh) clearTimeout(timers.refresh);
         if (timers.status) clearTimeout(timers.status);
-        for (const t of paletteTypes) t.dispose();
-        if (fillerType) fillerType.dispose();
-        paletteTypes = [];
-        fillerType = null;
+        disposeDecorationTypes();
         CACHE.clear();
       },
     }
@@ -314,10 +370,7 @@ function activate(context) {
 }
 
 function deactivate() {
-  for (const t of paletteTypes) t.dispose();
-  if (fillerType) fillerType.dispose();
-  paletteTypes = [];
-  fillerType = null;
+  disposeDecorationTypes();
   CACHE.clear();
 }
 

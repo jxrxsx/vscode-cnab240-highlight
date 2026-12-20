@@ -2,7 +2,7 @@
   "name": "cnab240-highlight",
   "displayName": "CNAB 240 Highlight",
   "description": "Realce visual de campos CNAB 240 por posição, com cores pastel e hover, para layouts FEBRABAN e Sicredi.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "jxrxsx",
   "license": "MIT",
   "repository": {
@@ -83,6 +83,57 @@
           "type": "boolean",
           "default": true,
           "description": "Pinta campos Filler/Reservado em cinza claro em vez da cor pastel."
+        },
+        "cnab240.style": {
+          "type": "string",
+          "enum": [
+            "fill",
+            "outline",
+            "both"
+          ],
+          "enumDescriptions": [
+            "Preenche o campo com a cor pastel (padrão).",
+            "Desenha só um contorno colorido ao redor do campo; o texto fica sem fundo colorido.",
+            "Preenche o campo e desenha o contorno."
+          ],
+          "default": "fill",
+          "description": "Estilo do realce dos campos: preenchimento, contorno ou os dois."
+        },
+        "cnab240.validation": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ativa a validação de preenchimento. Campo com erro recebe realce vermelho e o erro aparece no hover."
+        },
+        "cnab240.checkFieldTypes": {
+          "type": "boolean",
+          "default": true,
+          "description": "Validação: aponta campo numérico que contém caracteres que não são dígitos."
+        },
+        "cnab240.checkBlacklist": {
+          "type": "boolean",
+          "default": true,
+          "description": "Validação: aponta caracteres da lista negra e caracteres de controle em campos alfanuméricos."
+        },
+        "cnab240.blacklist": {
+          "type": "string",
+          "default": "<>{}[]|^~",
+          "description": "Validação: lista negra de caracteres proibidos em campos alfanuméricos. Um caractere por vez; espaços são ignorados."
+        },
+        "cnab240.checkDates": {
+          "type": "boolean",
+          "default": true,
+          "description": "Validação: aponta data (DDMMAAAA) que não existe no calendário."
+        },
+        "cnab240.checkFutureDates": {
+          "type": "boolean",
+          "default": true,
+          "description": "Validação: aponta data de pagamento ou agendamento acima do limite de dias no futuro."
+        },
+        "cnab240.maxFutureDays": {
+          "type": "number",
+          "default": 365,
+          "minimum": 0,
+          "description": "Validação: quantos dias no futuro uma data de pagamento ou agendamento pode ter antes de virar erro. 0 = só hoje."
         }
       }
     }

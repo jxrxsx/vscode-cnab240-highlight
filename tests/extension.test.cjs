@@ -214,8 +214,8 @@ test('extension: ativa, decora campos, monta hover, status e reage a edição', 
   const context = { subscriptions: [] };
   extension.activate(context);
 
-  // 12 cores + filler
-  assert.equal(state.createdTypes.length, 13);
+  // 12 cores + filler + erro
+  assert.equal(state.createdTypes.length, 14);
   assert.ok(editor.nonEmptyDecorations() > 0);
 
   const options = editor.allOptions();
@@ -264,6 +264,79 @@ test('extension: ativa, decora campos, monta hover, status e reage a edição', 
   assert.ok(state.createdTypes.length > typesBefore);
   assert.ok(state.createdTypes.slice(0, typesBefore).every((t) => t.disposed));
   assert.ok(editor.nonEmptyDecorations() > 0);
+
+  for (const d of context.subscriptions) if (d && typeof d.dispose === 'function') d.dispose();
+  extension.deactivate();
+  state.activeEditor = null;
+  state.visibleEditors = [];
+});
+
+test('extension: estilo contorno, validação ligada/desligada e erro em vermelho', async () => {
+  const lines = readSample('sicredi-pagfor-exemplo.rem');
+  // Corrompe o código do banco (posições 1-3) com uma letra.
+  lines[2] = '74X' + lines[2].slice(3);
+  const doc = makeDoc(lines, 'cnab240', 'file:///sicredi-erro.rem');
+  const editor = makeEditor(doc, { line: 2, character: 0 });
+  state.activeEditor = editor;
+  state.visibleEditors = [editor];
+  state.config.enabled = true;
+  state.config.validation = true;
+  state.config.style = 'outline';
+
+  const context = { subscriptions: [] };
+  const before = state.createdTypes.length;
+  extension.activate(context);
+  await sleep(20);
+
+  // Estilo contorno: 12 cores + filler só com borda (sem fundo); o erro tem fundo vermelho.
+  const created = state.createdTypes.slice(before);
+  assert.equal(created.length, 14);
+  assert.ok(created.slice(0, 13).every((t) => t.options.border && !t.options.backgroundColor));
+  const errorType = created[13];
+  assert.match(errorType.options.backgroundColor, /220, 38, 38/);
+  assert.match(errorType.options.border, /220, 38, 38/);
+
+  // Campo com erro recebe a decoração de erro, com posição exata e hover explicativo.
+  const errorOptions = editor.decorations.get(errorType) || [];
+  assert.equal(errorOptions.length, 1);
+  assert.equal(errorOptions[0].range.start.line, 2);
+  assert.equal(errorOptions[0].range.start.character, 0);
+  assert.equal(errorOptions[0].range.end.character, 3);
+  assert.match(errorOptions[0].hoverMessage.value, /Erro de preenchimento/);
+  assert.match(errorOptions[0].hoverMessage.value, /não são dígitos/);
+
+  // A posição 1-3 não aparece nas cores pastel; as demais continuam cobertas.
+  const otherRanges = [];
+  for (const [type, ranges] of editor.decorations) {
+    if (type === errorType) continue;
+    for (const o of ranges) if (o.range.start.line === 2) otherRanges.push([o.range.start.character + 1, o.range.end.character]);
+  }
+  assert.equal(otherRanges.some(([a, b]) => a <= 1 && b >= 3), false);
+  const covered = [...otherRanges, ...errorOptions.map((o) => [o.range.start.character + 1, o.range.end.character])]
+    .sort((a, b) => a[0] - b[0]);
+  assert.equal(covered[0][0], 1);
+  assert.equal(covered[covered.length - 1][1], 240);
+
+  // Barra de status mostra o ícone de erro no campo sob o cursor.
+  assert.match(state.status.text, /^\$\(error\)/);
+  assert.match(state.status.tooltip.value, /Erro de preenchimento/);
+
+  // Desligar a validação remove o realce vermelho e devolve a cor pastel ao campo.
+  state.config.validation = false;
+  state.handlers.config({ affectsConfiguration: (s) => s === 'cnab240' });
+  await sleep(10);
+  const errorTypeOff = state.createdTypes[state.createdTypes.length - 1];
+  assert.equal((editor.decorations.get(errorTypeOff) || []).length, 0);
+  const noErrorHovers = editor.allOptions().map((o) => o.hoverMessage && o.hoverMessage.value).filter(Boolean);
+  assert.equal(noErrorHovers.some((h) => h.includes('Erro de preenchimento')), false);
+
+  // Voltar para preenchimento: cores com fundo e sem borda.
+  state.config.validation = true;
+  state.config.style = 'fill';
+  state.handlers.config({ affectsConfiguration: (s) => s === 'cnab240' });
+  await sleep(10);
+  const fillTypes = state.createdTypes.slice(-14, -1);
+  assert.ok(fillTypes.every((t) => t.options.backgroundColor && !t.options.border));
 
   for (const d of context.subscriptions) if (d && typeof d.dispose === 'function') d.dispose();
   extension.deactivate();
